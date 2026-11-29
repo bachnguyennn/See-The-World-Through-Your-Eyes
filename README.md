@@ -185,3 +185,57 @@ separate the two.
 Diffusion can produce sharp, plausible detail that was never in the eye reflection. Always
 report NeRF-only alongside NeRF + diffusion, with `evaluate.py` numbers. LPIPS improving while
 PSNR drops is a warning sign of hallucinated content.
+
+## Synthetic data with ground truth (`synthetic/make_eye_dataset.py`)
+
+The real captures have no photo of the scene, so nothing above can be scored. The authors'
+Blender data (Classroom / Kitchen) is not public, so this script makes our own: a Blender eye
+built to **exactly the cornea model EyeNeRF hard-codes** (ellipsoid cap, R = 7.8 mm, e = 0.5,
+height 2.18 mm, limbus radius 5.52 mm, IOR 1.376), photographed by a static 167 mm camera while
+the eye moves and turns slightly between frames, plus ground-truth views of the scene rendered
+from the eye's position with the eye hidden.
+
+**Setup:** install Blender 4.2+ (`winget install BlenderFoundation.Blender`) and run the script
+through it, as below. `bpy` only exists inside Blender's bundled Python, so plain `python` fails
+with `No module named 'bpy'`. To type just `blender`, add the Blender folder to your PATH and
+restart VS Code.
+
+```powershell
+# Windows, Blender 4.2+ (tested on 5.3, Cycles on OptiX). Demo room:
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b -P synthetic/make_eye_dataset.py -- --demo-scene --out data/synth_demo
+# Your own scene, e.g. Blender's Classroom demo file: put the eye where a person would stand
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b classroom.blend -P synthetic/make_eye_dataset.py -- `
+    --out data/synth_classroom --eye-pos 1.0 -2.0 1.2 --look-at 1.0 2.0 1.1
+```
+
+Output (`--out`): `images/*.tif` (16-bit eye renders), `masks/*.png` (limbus masks, computed
+exactly by projecting the limbus circle, no SAM/GroundingDINO needed), `gt/*.png`,
+`transforms_train.json`, `transforms_test.json` (GT cameras → the eval split),
+`gt_locs.pkl` (true cornea positions), `scene_info.json` (all parameters).
+
+```bash
+# Train (WSL, eyenerf env, from eyenerf/), exactly like a real capture:
+ns-train cornea --data ~/eyenerf-data/synth_demo --pipeline.model.rot-loss-mult 0.1 \
+    --pipeline.model.use-texture-field True
+# Ablation: true cornea positions instead of ones estimated from the mask
+#   add --pipeline.datamanager.hardcoded-xyz True --pipeline.datamanager.coordinate-convention x,-z,y
+```
+
+Render the trained model at the test cameras (e.g. `ns-render dataset --split test`), then score
+with `diffusion/evaluate.py --gt <out>/gt ...`.
+
+Notes:
+- **Coordinates.** EyeNeRF fixes every training camera at the pose `fake_tform` (in metres), so
+  GT cameras are exported as `F · C_train⁻¹ · C_gt`. `scene_info.json` checks this: the eye at
+  rest must be at `[0, -cam_dist, 0]`.
+- **Exposure.** The cornea reflects ~2.5 % of the light, so the reconstruction is far dimmer than
+  the GT views. The paper skipped PSNR for this reason; match exposure (or rely on SSIM/LPIPS)
+  before comparing.
+- **Framing.** At 167 mm and 0.5 m the frame is ~10 cm wide; poses whose limbus leaves the
+  frame are resampled. Raise `--cam-dist` or lower `--move` if it complains.
+- **Using a different eye asset** (e.g. the Gumroad "Eye Rig With Geometry Nodes"): append it
+  into the scene .blend, set it up with the eyeball centre at its origin, gaze along local +Z and
+  24 mm diameter, hide its own cornea, and pass `--rig <object name>`. The script's exact cornea
+  is always used, because EyeNeRF's geometry depends on it. (Not yet tested with that rig.)
+- Only one eye per image: EyeNeRF's synthetic path finds the eye from the mask outline, which
+  assumes a single eye.
