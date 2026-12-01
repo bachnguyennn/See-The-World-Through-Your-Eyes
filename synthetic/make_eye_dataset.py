@@ -50,6 +50,7 @@ EYEBALL_R = 0.012
 Z_LIMBUS = math.sqrt(EYEBALL_R**2 - R_LIMBUS**2)  # limbus plane, from eyeball centre
 Z_APEX = Z_LIMBUS + T_MAX
 CORNEA_IOR = 1.376
+AQUEOUS_IOR = 1.336
 
 F_TRAIN = Matrix(((-1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
 
@@ -57,7 +58,9 @@ F_TRAIN = Matrix(((-1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 1.0, 0.0, 0
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True,
+                   help="Output folder. If it already has files, a new one is made next to it (<out>_2, <out>_3, ...).")
+    p.add_argument("--overwrite", action="store_true", help="Write into --out even if it already has files.")
     p.add_argument("--demo-scene", action="store_true", help="Build a simple coloured room instead of using the open .blend.")
     p.add_argument("--eye-pos", type=float, nargs=3, default=[0.0, 0.0, 1.5], help="Eyeball centre (world, m).")
     p.add_argument("--look-at", type=float, nargs=3, default=[0.0, 2.0, 1.3],
@@ -69,7 +72,7 @@ def parse_args():
     p.add_argument("--move", type=float, default=0.015, help="Max sideways/up-down eye offset per frame (m).")
     p.add_argument("--move-depth", type=float, default=0.02, help="Max offset towards/away from camera (m).")
     p.add_argument("--gaze-jitter", type=float, default=10.0, help="Max gaze yaw/pitch away from the camera (deg).")
-    p.add_argument("--samples", type=int, default=512, help="Cycles samples for eye renders.")
+    p.add_argument("--samples", type=int, default=2048, help="Cycles samples for eye renders.")
     p.add_argument("--denoise", action="store_true", help="Denoise eye renders (can smear faint reflections).")
     p.add_argument("--exposure", type=float, default=0.0, help="Exposure (stops) for eye renders.")
     p.add_argument("--crop-margin", type=float, default=0.5,
@@ -177,11 +180,11 @@ def set_input(node, names, value):
             return
 
 
-def cornea_material():
-    mat, _, b = new_material("cornea")
+def cornea_material(name="cornea", ior=CORNEA_IOR):
+    mat, _, b = new_material(name)
     set_input(b, ["Base Color"], (1, 1, 1, 1))
     set_input(b, ["Roughness"], 0.0)
-    set_input(b, ["IOR"], CORNEA_IOR)
+    set_input(b, ["IOR"], ior)
     set_input(b, ["Transmission Weight", "Transmission"], 1.0)
     return mat
 
@@ -260,6 +263,42 @@ def mesh_object(name, mesh, mat, coll, parent=None):
     return obj
 
 
+def remove_previous_run():
+    """Delete the eye and cameras an earlier run left in this .blend (e.g. a scene saved after a run),
+    so they don't show up twice in the reflections or GT views. The user's own scene is untouched."""
+    old = bpy.data.collections.get("EyeNeRF_Eye")
+    if old is not None:
+        for o in list(old.all_objects):
+            for child in o.children:  # e.g. a --rig parented to the old root: keep it, unparent it
+                if child.name not in old.all_objects:
+                    mw = child.matrix_world.copy()
+                    child.parent = None
+                    child.matrix_world = mw
+            bpy.data.objects.remove(o, do_unlink=True)
+        bpy.data.collections.remove(old)
+    for name in ("EyeNeRF_Cam", "EyeNeRF_GT"):
+        o = bpy.data.objects.get(name)
+        if o is not None:
+            bpy.data.objects.remove(o, do_unlink=True)
+    for name in ("cornea", "cornea_back", "sclera", "iris"):  # stale materials, so the new ones keep their names
+        m = bpy.data.materials.get(name)
+        if m is not None and m.users == 0:
+            bpy.data.materials.remove(m)
+
+
+def fresh_out_dir(out, overwrite):
+    """Return out, or out_2, out_3, ... if out already has files (never mixes two runs)."""
+    out = out.resolve()
+    if overwrite or not out.exists() or not any(out.iterdir()):
+        return out
+    k = 2
+    while True:
+        cand = out.with_name(f"{out.name}_{k}")
+        if not cand.exists() or not any(cand.iterdir()):
+            return cand
+        k += 1
+
+
 def build_eye(args, scene):
     coll = bpy.data.collections.new("EyeNeRF_Eye")
     scene.collection.children.link(coll)
@@ -268,7 +307,11 @@ def build_eye(args, scene):
     root.rotation_mode = "QUATERNION"
     front, back = cornea_meshes()
     cmat = cornea_material()
-    cornea_objs = [mesh_object("Cornea", front, cmat, coll, root), mesh_object("CorneaBack", back, cmat, coll, root)]
+    # Behind the real cornea is aqueous humour (n = 1.336), nearly index-matched, so the inner surface
+    # barely reflects. Glass-to-air here would make the flat back disk a second mirror and put a flipped
+    # second copy of the scene in the eye, which EyeNeRF's single-reflection model can't explain.
+    bmat = cornea_material("cornea_back", CORNEA_IOR / AQUEOUS_IOR)
+    cornea_objs = [mesh_object("Cornea", front, cmat, coll, root), mesh_object("CorneaBack", back, bmat, coll, root)]
     extra = []
     if args.rig:
         rig = bpy.data.objects.get(args.rig)
@@ -458,13 +501,17 @@ def look_quat(direction):
 
 def main():
     args = parse_args()
-    out = args.out.resolve()
+    out = fresh_out_dir(args.out, args.overwrite)
+    if out != args.out.resolve():
+        print(f"[eye] {args.out} already has data, writing to {out} instead")
     for sub in ("images", "masks", "gt"):
         (out / sub).mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(args.seed)
     scene = bpy.context.scene
     if args.demo_scene:
         build_demo_scene(scene, args.eye_pos, args.look_at)
+    else:
+        remove_previous_run()
     setup_render(scene, args)
     root, eye_coll, cornea_objs, rig_objs = build_eye(args, scene)
 
@@ -587,8 +634,10 @@ def main():
     eye_nerf = F_TRAIN @ C_train.inverted() @ eye0
     info = {
         "args": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
+        "out_dir": str(out),
+        "blend_file": bpy.data.filepath or None,
         "cornea_model_m": {"R_apex": R_APEX, "eccentricity": ECC, "height": T_MAX, "limbus_radius": R_LIMBUS,
-                           "eyeball_radius": EYEBALL_R, "ior": CORNEA_IOR},
+                           "eyeball_radius": EYEBALL_R, "ior": CORNEA_IOR, "aqueous_ior": AQUEOUS_IOR},
         "eye_rest_pos_in_nerf_frame": list(eye_nerf),
         "expected": "eye_rest_pos_in_nerf_frame ~= [0, -cam_dist, 0] (camera at origin looking along -Y)",
         "frames": poses,
