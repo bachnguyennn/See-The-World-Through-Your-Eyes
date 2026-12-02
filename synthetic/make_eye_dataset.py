@@ -75,6 +75,9 @@ def parse_args():
     p.add_argument("--samples", type=int, default=2048, help="Cycles samples for eye renders.")
     p.add_argument("--denoise", action="store_true", help="Denoise eye renders (can smear faint reflections).")
     p.add_argument("--exposure", type=float, default=0.0, help="Exposure (stops) for eye renders.")
+    p.add_argument("--cornea-metallic", type=float, default=0.0,
+                   help="Metallic of the cornea's front surface. 1.0 = perfect mirror: much clearer reflections, "
+                        "but the iris is hidden and the eye is no longer realistic (upper-bound experiment).")
     p.add_argument("--crop-margin", type=float, default=0.5,
                    help="Only render the eye's bounding box grown by this fraction (rest is black). <0 renders all.")
     p.add_argument("--gt-grid", type=int, nargs=2, default=[3, 3], help="GT views: yaw x pitch grid.")
@@ -180,9 +183,10 @@ def set_input(node, names, value):
             return
 
 
-def cornea_material(name="cornea", ior=CORNEA_IOR):
+def cornea_material(name="cornea", ior=CORNEA_IOR, metallic=0.0):
     mat, _, b = new_material(name)
     set_input(b, ["Base Color"], (1, 1, 1, 1))
+    set_input(b, ["Metallic"], metallic)
     set_input(b, ["Roughness"], 0.0)
     set_input(b, ["IOR"], ior)
     set_input(b, ["Transmission Weight", "Transmission"], 1.0)
@@ -306,7 +310,7 @@ def build_eye(args, scene):
     root.empty_display_size = 0.015
     root.rotation_mode = "QUATERNION"
     front, back = cornea_meshes()
-    cmat = cornea_material()
+    cmat = cornea_material(metallic=args.cornea_metallic)
     # Behind the real cornea is aqueous humour (n = 1.336), nearly index-matched, so the inner surface
     # barely reflects. Glass-to-air here would make the flat back disk a second mirror and put a flipped
     # second copy of the scene in the eye, which EyeNeRF's single-reflection model can't explain.
@@ -637,7 +641,8 @@ def main():
         "out_dir": str(out),
         "blend_file": bpy.data.filepath or None,
         "cornea_model_m": {"R_apex": R_APEX, "eccentricity": ECC, "height": T_MAX, "limbus_radius": R_LIMBUS,
-                           "eyeball_radius": EYEBALL_R, "ior": CORNEA_IOR, "aqueous_ior": AQUEOUS_IOR},
+                           "eyeball_radius": EYEBALL_R, "ior": CORNEA_IOR, "aqueous_ior": AQUEOUS_IOR,
+                           "cornea_metallic": args.cornea_metallic},
         "eye_rest_pos_in_nerf_frame": list(eye_nerf),
         "expected": "eye_rest_pos_in_nerf_frame ~= [0, -cam_dist, 0] (camera at origin looking along -Y)",
         "frames": poses,
