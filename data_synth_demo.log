@@ -1,0 +1,95 @@
+﻿blender.exe : C:\University\Third-year\See-The-World-Through-Your-Eyes\synthetic\make_eye_dataset.py:165: 
+DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+At line:1 char:302
++ ... tch {} } }; & "C:\Program Files\Blender Foundation\Blender 5.3\blende ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\University\T... in Blender 6.0:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  mat.use_nodes = True
+C:\University\Third-year\See-The-World-Through-Your-Eyes\synthetic\make_eye_dataset.py:356: DeprecationWarning: 
+'World.use_nodes' is expected to be removed in Blender 6.0
+  world.use_nodes = True
+00:08.375  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_000.tif'
+00:11.609  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_001.tif'
+00:14.640  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_002.tif'
+00:17.578  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_003.tif'
+00:20.703  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_004.tif'
+00:24.047  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_005.tif'
+00:27.015  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_006.tif'
+00:30.250  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_007.tif'
+00:33.453  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_008.tif'
+00:36.656  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_009.tif'
+00:39.640  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_010.tif'
+00:42.718  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_011.tif'
+00:45.515  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_012.tif'
+00:48.547  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_013.tif'
+00:51.531  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_014.tif'
+00:54.625  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_015.tif'
+00:57.578  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_016.tif'
+01:00.593  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_017.tif'
+01:03.250  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_018.tif'
+01:06.859  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_019.tif'
+01:09.828  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_020.tif'
+01:12.797  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_021.tif'
+01:15.984  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_022.tif'
+01:18.781  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_023.tif'
+01:21.812  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_024.tif'
+01:24.593  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_025.tif'
+01:27.703  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_026.tif'
+01:30.828  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_027.tif'
+01:34.218  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_028.tif'
+01:37.672  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\images\frame_029.tif'
+01:40.828  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_000.png'
+01:43.672  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_001.png'
+01:46.718  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_002.png'
+01:49.640  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_003.png'
+01:52.406  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_004.png'
+01:55.047  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_005.png'
+01:57.765  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_006.png'
+02:00.453  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_007.png'
+02:03.187  render           | Saved: 'C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo\gt\view_008.png'
+[eye] rendering on OPTIX
+[eye] rendering frame_000 (1/30)
+[eye] rendering frame_001 (2/30)
+[eye] rendering frame_002 (3/30)
+[eye] rendering frame_003 (4/30)
+[eye] rendering frame_004 (5/30)
+[eye] rendering frame_005 (6/30)
+[eye] rendering frame_006 (7/30)
+[eye] rendering frame_007 (8/30)
+[eye] rendering frame_008 (9/30)
+[eye] rendering frame_009 (10/30)
+[eye] rendering frame_010 (11/30)
+[eye] rendering frame_011 (12/30)
+[eye] rendering frame_012 (13/30)
+[eye] rendering frame_013 (14/30)
+[eye] rendering frame_014 (15/30)
+[eye] rendering frame_015 (16/30)
+[eye] rendering frame_016 (17/30)
+[eye] rendering frame_017 (18/30)
+[eye] rendering frame_018 (19/30)
+[eye] rendering frame_019 (20/30)
+[eye] rendering frame_020 (21/30)
+[eye] rendering frame_021 (22/30)
+[eye] rendering frame_022 (23/30)
+[eye] rendering frame_023 (24/30)
+[eye] rendering frame_024 (25/30)
+[eye] rendering frame_025 (26/30)
+[eye] rendering frame_026 (27/30)
+[eye] rendering frame_027 (28/30)
+[eye] rendering frame_028 (29/30)
+[eye] rendering frame_029 (30/30)
+[eye] rendering GT view_000
+[eye] rendering GT view_001
+[eye] rendering GT view_002
+[eye] rendering GT view_003
+[eye] rendering GT view_004
+[eye] rendering GT view_005
+[eye] rendering GT view_006
+[eye] rendering GT view_007
+[eye] rendering GT view_008
+[eye] done -> C:\University\Third-year\See-The-World-Through-Your-Eyes\data\synth_demo  (eye in NeRF frame: [0.0, -0.5, 0.0])
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+
+Blender quit
