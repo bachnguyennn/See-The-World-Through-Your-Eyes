@@ -242,17 +242,54 @@ def radial_edges(feat, white, centre, r_lo, r_hi, prm: EdgeParams, mode: str) ->
     return np.array(pts).reshape(-1, 2)
 
 
-def refine_limbus(img: np.ndarray, coarse: tuple[float, float, float], prm: EdgeParams | None = None, method: str = "") -> LimbusFit:
+def _in_mask(mask: np.ndarray | None, xy: np.ndarray) -> np.ndarray:
+    if mask is None or not len(xy):
+        return np.ones(len(xy), bool)
+    j = np.clip(np.floor(xy[:, 0]).astype(int), 0, mask.shape[1] - 1)
+    i = np.clip(np.floor(xy[:, 1]).astype(int), 0, mask.shape[0] - 1)
+    return mask[i, j]
+
+
+def angular_coverage(xy: np.ndarray, centre, bins: int = 72) -> float:
+    """Fraction of directions around `centre` that contain at least one edge point."""
+    if not len(xy):
+        return 0.0
+    ang = np.arctan2(xy[:, 1] - centre[1], xy[:, 0] - centre[0])
+    return float(len(np.unique(np.floor((ang + np.pi) / (2 * np.pi) * bins).astype(int) % bins)) / bins)
+
+
+def photo_edge_params(img: np.ndarray, coarse: tuple[float, float, float], aperture: np.ndarray | None) -> EdgeParams:
+    """EdgeParams for real photos: the sclera test is relative to this eye's own sclera brightness
+    (median min-channel inside the eye opening, outside 1.2x the iris) instead of 0.97, only truly
+    saturated arcs count as clipped, and the first search band is narrower because the iris
+    landmarks already give the radius to ~10 %."""
+    H, W = img.shape[:2]
+    yy, xx = np.mgrid[0:H, 0:W]
+    r = np.hypot(xx + 0.5 - coarse[0], yy + 0.5 - coarse[1])
+    sel = (r > 1.2 * coarse[2]) & (r < 3.0 * coarse[2])
+    if aperture is not None:
+        sel &= aperture
+    mn = img.min(-1)
+    white = 0.75 * float(np.median(mn[sel])) if sel.sum() >= 30 else 0.0
+    return EdgeParams(white_level=white, clipped_level=0.985, first_band=(0.75, 1.35))
+
+
+def refine_limbus(img: np.ndarray, coarse: tuple[float, float, float], prm: EdgeParams | None = None, method: str = "",
+                  aperture: np.ndarray | None = None) -> LimbusFit:
+    """aperture: optional boolean mask of the visible eye opening; edge points outside it (eyelids,
+    lashes) are discarded before every fit."""
     prm = prm or EdgeParams()
     rng = np.random.default_rng(prm.seed)
     feat, white = _feature_images(img, prm)
     c0 = np.array(coarse[:2], dtype=np.float64)
     r0 = float(coarse[2])
     p1 = radial_edges(feat, white, c0, prm.first_band[0] * r0, prm.first_band[1] * r0, prm, "outer")
+    p1 = p1[_in_mask(aperture, p1)]
     if len(p1) < 20:
         raise RuntimeError(f"too few limbus edge points ({len(p1)}) around the coarse circle")
     cc, rc, _ = ransac_circle(p1, rng, prm.circle_thr)
     p2 = radial_edges(feat, white, cc, rc - prm.second_band_px, rc + prm.second_band_px, prm, "max")
+    p2 = p2[_in_mask(aperture, p2)]
     if len(p2) < 20:
         raise RuntimeError(f"too few limbus edge points ({len(p2)}) in the refinement band")
     C, inl = ransac_ellipse(p2, rng, prm.ellipse_thr)
@@ -263,7 +300,8 @@ def refine_limbus(img: np.ndarray, coarse: tuple[float, float, float], prm: Edge
 
     d = sampson(ellipse_to_conic(e), p2)
     inl = np.abs(d) < prm.ellipse_thr
-    return LimbusFit(e, p2, inl, float(np.sqrt(np.mean(d[inl] ** 2))), tuple(coarse), (cc[0], cc[1], rc), method)
+    extra = {"angular_coverage": angular_coverage(p2[inl], e[:2])} if aperture is not None else {}
+    return LimbusFit(e, p2, inl, float(np.sqrt(np.mean(d[inl] ** 2))), tuple(coarse), (cc[0], cc[1], rc), method, extra)
 
 
 def mask_ellipse(mask: np.ndarray) -> np.ndarray:

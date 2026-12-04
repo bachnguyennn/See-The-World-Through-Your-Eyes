@@ -81,21 +81,27 @@ def sample_image(img: np.ndarray, uv: np.ndarray, order: int = 1) -> np.ndarray:
     return np.stack([map_coordinates(img[..., c], coords, order=order, mode="nearest") for c in range(img.shape[2])], -1)
 
 
-def render_directions(img, pose: EyePose, intr: Intrinsics, cornea: CorneaModel, limbus_valid, dirs, order: int = 1):
+def render_directions(img, pose: EyePose, intr: Intrinsics, cornea: CorneaModel, limbus_valid, dirs, order: int = 1,
+                      image_mask: np.ndarray | None = None):
     """Colours for world directions (N, 3), plus a mask of directions the cornea actually shows.
 
     limbus_valid is the observed limbus ellipse shrunk by a small margin: only image points inside it
-    are trusted (outside it the photo shows sclera, and the rim mixes both)."""
+    are trusted (outside it the photo shows sclera, and the rim mixes both). image_mask, if given,
+    further limits sampling to those photo pixels (e.g. the eye opening, so eyelids are not sampled)."""
     uv, ok = inverse_map(pose, intr, cornea, dirs)
     ok &= ellipse_signed_value(limbus_valid, uv[:, 0], uv[:, 1]) < 0
+    if image_mask is not None:
+        j = np.clip(np.floor(uv[:, 0]).astype(int), 0, image_mask.shape[1] - 1)
+        i = np.clip(np.floor(uv[:, 1]).astype(int), 0, image_mask.shape[0] - 1)
+        ok &= image_mask[i, j]
     cols = np.zeros((len(dirs), img.shape[2]))
     if ok.any():
         cols[ok] = sample_image(img, uv[ok], order)
     return cols, ok
 
 
-def render_view(img, pose, intr, cornea, limbus_valid, view: ViewSpec, order: int = 1):
-    cols, ok = render_directions(img, pose, intr, cornea, limbus_valid, view.directions(), order)
+def render_view(img, pose, intr, cornea, limbus_valid, view: ViewSpec, order: int = 1, image_mask=None):
+    cols, ok = render_directions(img, pose, intr, cornea, limbus_valid, view.directions(), order, image_mask)
     return cols.reshape(view.height, view.width, -1), ok.reshape(view.height, view.width)
 
 
@@ -120,9 +126,9 @@ def panorama_directions(pose: EyePose, width: int = 1024, height: int = 512, up_
     return d.reshape(-1, 3)
 
 
-def render_panorama(img, pose, intr, cornea, limbus_valid, width: int = 1024, height: int = 512, order: int = 1):
+def render_panorama(img, pose, intr, cornea, limbus_valid, width: int = 1024, height: int = 512, order: int = 1, image_mask=None):
     """Panorama of everything the cornea reflects; uncovered directions stay black (not filled)."""
-    cols, ok = render_directions(img, pose, intr, cornea, limbus_valid, panorama_directions(pose, width, height), order)
+    cols, ok = render_directions(img, pose, intr, cornea, limbus_valid, panorama_directions(pose, width, height), order, image_mask)
     return cols.reshape(height, width, -1), ok.reshape(height, width)
 
 

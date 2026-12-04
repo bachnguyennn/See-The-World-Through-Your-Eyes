@@ -23,13 +23,15 @@ from geometry import (  # noqa: E402
     inverse_map,
     project_circle,
     ray_cornea_intersect,
+    pose_candidates,
     reflected_directions,
     shrink_ellipse,
     unit,
     unproject_ellipse,
     weak_perspective,
 )
-from limbus import EdgeParams, refine_limbus  # noqa: E402
+from limbus import EdgeParams, photo_edge_params, refine_limbus  # noqa: E402
+from mediapipe_adapter import EyeObservation, choose_branch, eyeball_centre_image  # noqa: E402
 from render import make_view, render_view  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -176,9 +178,94 @@ def test_limbus_fit() -> None:
           f"centre err {dc:.3f} px, a err {da:+.3f}, b err {db:+.3f} px, inliers {fit.inlier_ratio:.2f} of {len(fit.points)}")
 
 
+def test_limbus_under_eyelids() -> None:
+    """Photo-like eye (grey-white sclera, textured iris, pupil, skin lids with a lash line) whose lids
+    hide the top and bottom of the limbus. The eye-opening polygon is jittered like MediaPipe's."""
+    from PIL import Image, ImageDraw
+    from scipy import ndimage as ndi
+
+    H, W, ss = 400, 520, 3
+    a, tau = 40.0, 20.0
+    e_true = np.array([260.4, 199.7, a, a * np.cos(np.radians(tau)), 0.15])
+    cx, cy = e_true[:2]
+    half_w, open_frac = 2.6 * a, 0.9
+    yy, xx = np.mgrid[0:H * ss, 0:W * ss]
+    u, v = (xx + 0.5) / ss, (yy + 0.5) / ss
+    t = np.clip((u - cx) / half_w, -1, 1)
+    up = cy - open_frac * a * (1 - t**2) - 0.15 * a
+    lo = cy + 0.8 * open_frac * a * (1 - t**2) + 0.1 * a
+    val = np.where(ellipse_signed_value(e_true, u, v) < 0, 0.36 + 0.07 * np.sin(np.arctan2(v - cy, u - cx) * 23), 0.80 - 0.06 * np.abs(t))
+    val = np.where(np.hypot(u - cx, v - cy) < 0.35 * a, 0.08, val)
+    val = np.where((v < up) | (v > lo) | (np.abs(u - cx) > half_w), 0.70, val)
+    val = np.where(np.abs(v - up) < 2.0, 0.15, val)
+    img = np.clip(val.reshape(H, ss, W, ss).mean((1, 3)) + rng.normal(0, 0.01, (H, W)), 0, 1)
+    img = np.repeat(img[..., None], 3, -1) * np.array([1.0, 0.93, 0.88])
+    ts = np.linspace(-1, 1, 9)
+    poly = [(cx + q * half_w, cy - open_frac * a * (1 - q**2) - 0.15 * a) for q in ts]
+    poly += [(cx + q * half_w, cy + 0.8 * open_frac * a * (1 - q**2) + 0.1 * a) for q in ts[::-1][1:-1]]
+    poly = np.array(poly) + rng.normal(0, 0.03 * a, (len(poly), 2))
+    m = Image.new("1", (W, H), 0)
+    ImageDraw.Draw(m).polygon([(x - 0.5, y - 0.5) for x, y in poly], fill=1)
+    aperture = ndi.distance_transform_edt(np.asarray(m, bool)) > 0.06 * a
+    coarse = (cx + 2.0, cy - 1.5, 0.93 * a)
+    try:
+        refine_limbus(img, coarse, EdgeParams())
+        old = "fit"
+    except RuntimeError:
+        old = "fail"
+    fit = refine_limbus(img, coarse, photo_edge_params(img, coarse, aperture), "mediapipe", aperture)
+    e = fit.ellipse
+    dc = np.hypot(*(e[:2] - e_true[:2]))
+    dt = np.degrees(np.arccos(min(e[3] / e[2], 1.0))) - tau
+    check("limbus under eyelids (photo params + eye mask)", dc < 0.5 and abs(dt) < 1.5,
+          f"{100 * fit.extra['angular_coverage']:.0f} % of the limbus visible: centre err {dc:.2f} px, tilt err {dt:+.2f} deg "
+          f"(the synthetic-data defaults {old} on this eye)")
+
+
+def test_tilt_sign_cue() -> None:
+    """Simulated MediaPipe cue: corners' midpoint = eyeball centre moved 0-6 mm out of the face (the
+    adapter assumes 3), +-0.7 mm anatomical scatter, 1 mm landmark noise, head turned up to 25 deg and
+    its direction known to 5 deg. Checks accuracy at 10 deg tilt and that p_correct is calibrated."""
+    intr = Intrinsics.from_focal(6000, 4000, 3000)
+
+    def rot(maxdeg):
+        ax = unit(rng.normal(size=3))
+        ang = np.radians(rng.uniform(0, maxdeg))
+        K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
+        return np.eye(3) + np.sin(ang) * K + (1 - np.cos(ang)) * K @ K
+
+    def trial(tilt):
+        L = np.array([rng.uniform(-60, 60), rng.uniform(-40, 40), rng.uniform(350, 700)])
+        los = unit(-L)
+        a1 = unit(np.cross(los, [0, 1.0, 0]))
+        a2 = np.cross(los, a1)
+        az = rng.uniform(0, 2 * np.pi)
+        g = np.cos(np.radians(tilt)) * los + np.sin(np.radians(tilt)) * (np.cos(az) * a1 + np.sin(az) * a2)
+        pose = EyePose.from_limbus(L, g, CORNEA)
+        cands = pose_candidates(project_circle(L, g, CORNEA.limbus_radius, intr), intr, CORNEA)
+        truth = min(("b0", "b1"), key=lambda k: np.linalg.norm(cands[k].gaze - g))
+        fwd = rot(25) @ los
+        mid3 = pose.eyeball_centre(CORNEA) + rng.uniform(0, 6) * fwd + rng.normal(0, 0.7, 3) * [1, 1, 0]
+        px_mm = intr.fx / L[2]
+        mid = intr.project(mid3) + rng.normal(0, 1.0, 2) * px_mm
+        r_px = CORNEA.limbus_radius * px_mm
+        eye = EyeObservation("x", np.zeros(2), r_px, np.stack([mid - [30, 0], mid + [30, 0]]), np.zeros((16, 2)), unit(rot(5) @ fwd))
+        ch = choose_branch(cands, eyeball_centre_image(eye, CORNEA, 3.0), intr, CORNEA, r_px / CORNEA.limbus_radius)
+        return ch["branch"] == truth, ch["p_correct"]
+
+    r10 = np.array([trial(10.0) for _ in range(500)])
+    kept = r10[:, 1] >= 0.8
+    rmix = np.array([trial(rng.uniform(2, 25)) for _ in range(1500)])
+    hi = rmix[:, 1] >= 0.9
+    check("tilt-sign cue (simulated landmarks)", r10[:, 0].mean() > 0.9 and r10[kept, 0].mean() > 0.97 and rmix[hi, 0].mean() > 0.95,
+          f"10 deg tilt: {100 * r10[:, 0].mean():.1f} % right overall, {100 * r10[kept, 0].mean():.1f} % of the {100 * kept.mean():.0f} % kept at p >= 0.8; "
+          f"tilt 2-25 deg, p >= 0.9: {100 * rmix[hi, 0].mean():.1f} % right")
+
+
 if __name__ == "__main__":
     t0 = time.time()
-    for test in [test_eyenerf_parity, test_unprojection, test_sphere_and_apex, test_inverse_of_forward, test_direction_colour_round_trip, test_limbus_fit]:
+    for test in [test_eyenerf_parity, test_unprojection, test_sphere_and_apex, test_inverse_of_forward, test_direction_colour_round_trip, test_limbus_fit,
+                 test_limbus_under_eyelids, test_tilt_sign_cue]:
         try:
             test()
         except Exception as ex:  # report and continue
