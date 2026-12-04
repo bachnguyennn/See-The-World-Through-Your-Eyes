@@ -32,6 +32,7 @@ from geometry import (  # noqa: E402
 )
 from limbus import EdgeParams, photo_edge_params, refine_limbus  # noqa: E402
 from mediapipe_adapter import EyeObservation, choose_branch, eyeball_centre_image  # noqa: E402
+from joint_branch import Frame, choose, pair_scores, remove_iris  # noqa: E402
 from render import make_view, render_view  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -262,10 +263,123 @@ def test_tilt_sign_cue() -> None:
           f"tilt 2-25 deg, p >= 0.9: {100 * rmix[hi, 0].mean():.1f} % right")
 
 
+N_RIM = 24
+
+
+def test_rim_reflection() -> None:
+    """A bright reflection that reaches the rim (EyeNeRF DSC00188) hides the limbus step there, and its
+    inner edge fakes one at ~0.8 r. The photo parameters must reject it (brighter than the sclera, and
+    the first circle stays within 10 % of the MediaPipe radius)."""
+    from PIL import Image, ImageDraw
+    from scipy import ndimage as ndi
+
+    H, W, ss, a = 500, 800, 2, 90.0
+    yy, xx = np.mgrid[0:H * ss, 0:W * ss]
+    u, v = (xx + 0.5) / ss, (yy + 0.5) / ss
+    errs, n_bad_old = [], 0
+    for k in range(N_RIM):
+        e_true = np.array([400 + rng.uniform(-4, 4), 250 + rng.uniform(-4, 4), a, a * np.cos(np.radians(rng.uniform(0, 15))), rng.uniform(-0.4, 0.4)])
+        cx, cy = e_true[:2]
+        half_w = 2.4 * a
+        t = np.clip((u - cx) / half_w, -1, 1)
+        up, lo = cy - a * (1 - t**2) + 0.1 * a, cy + 0.9 * a * (1 - t**2) - 0.05 * a
+        ins = ellipse_signed_value(e_true, u, v) < 0
+        val = np.where(ins, 0.30 + 0.05 * np.sin(np.arctan2(v - cy, u - cx) * 31), 0.82 - 0.08 * np.abs(t))
+        val = np.where(np.hypot(u - cx, v - cy) < 0.33 * a, 0.06, val)
+        a0 = rng.uniform(0, 2 * np.pi)
+        rim = ins & (np.abs(np.angle(np.exp(1j * (np.arctan2(v - cy, u - cx) - a0)))) < np.radians(70)) & (np.hypot(u - cx, v - cy) > 0.78 * a)
+        val = np.where(rim, 0.93, val)
+        val = np.where((v < up) | (v > lo) | (np.abs(u - cx) > half_w), 0.72, val)
+        img = np.clip(val.reshape(H, ss, W, ss).mean((1, 3)) + rng.normal(0, 0.01, (H, W)), 0, 1)
+        img = np.repeat(img[..., None], 3, -1) * np.array([1.0, 0.92, 0.86])
+        q = np.linspace(-1, 1, 9)
+        poly = [(cx + z * half_w, cy - a * (1 - z**2) + 0.1 * a) for z in q] + [(cx + z * half_w, cy + 0.9 * a * (1 - z**2) - 0.05 * a) for z in q[::-1][1:-1]]
+        m = Image.new("1", (W, H), 0)
+        ImageDraw.Draw(m).polygon([(x - 0.5, y - 0.5) for x, y in poly], fill=1)
+        aperture = ndi.distance_transform_edt(np.asarray(m, bool)) > 0.06 * a
+        coarse = (cx + rng.normal(0, 8), cy + rng.normal(0, 8), a * rng.uniform(0.98, 1.05))
+        prm = photo_edge_params(img, coarse, aperture)
+        fit = refine_limbus(img, coarse, prm, "", aperture)
+        errs.append(np.hypot(*(fit.ellipse[:2] - e_true[:2])) + abs(fit.ellipse[2] - e_true[2]))
+        prm.white_max, prm.radius_tol = 2.0, None  # the previous behaviour
+        try:
+            g = refine_limbus(img, coarse, prm, "", aperture).ellipse
+            n_bad_old += (np.hypot(*(g[:2] - e_true[:2])) + abs(g[2] - e_true[2])) > 2
+        except RuntimeError:
+            n_bad_old += 1
+    errs = np.array(errs)
+    check("limbus with a reflection at the rim", (errs > 2).sum() <= N_RIM // 6 and (errs > 2).sum() < n_bad_old,
+          f"{N_RIM} eyes: {(errs > 2).sum()} fits > 2 px off (centre + radius), median {np.median(errs):.2f} px; without the fix {n_bad_old}")
+
+
+def test_joint_branch() -> None:
+    """Simulated capture: static textured room, the eye moving and tilting 6-14 deg over 5 frames, each
+    cornea image rendered by exact reflection over a strong iris texture (reflection only 30 % of the
+    brightness), ellipses perturbed by 0.3 px. The joint choice must recover every frame's branch."""
+    intr = Intrinsics.from_focal(26000, 2400, 1600)
+    from scipy import ndimage as ndi
+
+    def capture(seed: int, n: int = 5):
+        r = np.random.default_rng(seed)
+        half = np.array([r.uniform(1800, 2600), r.uniform(1200, 1600), r.uniform(2500, 3500)])
+        K = r.normal(0, 1, (12, 3)) / 300
+        ph, col = r.uniform(0, 2 * np.pi, 12), r.uniform(0, 1, (12, 3))
+        blobs, bcol = r.uniform(-1, 1, (10, 3)) * half, r.uniform(0, 1, (10, 3))
+
+        def colour(X):
+            c = 0.5 + 0.12 * np.sum(np.sin(X @ K.T + ph)[..., None] * (col - 0.5)[None], 1)
+            for b, bc in zip(blobs, bcol):
+                m = np.exp(-np.sum((X - b) ** 2, 1) / (2 * 300.0**2))[:, None]
+                c = c * (1 - m) + m * bc
+            return np.clip(c, 0, 1)
+
+        frames, truth = [], []
+        for k in range(n):
+            L = np.array([r.uniform(-60, 60), r.uniform(-40, 40), r.uniform(1450, 1700)])
+            los = unit(-L)
+            a1 = unit(np.cross(los, [0, 1.0, 0]))
+            a2 = np.cross(los, a1)
+            tilt, az = np.radians(r.uniform(6, 14)), r.uniform(0, 2 * np.pi)
+            g = np.cos(tilt) * los + np.sin(tilt) * (np.cos(az) * a1 + np.sin(az) * a2)
+            pose = EyePose.from_limbus(L, g, CORNEA)
+            e = project_circle(L, g, CORNEA.limbus_radius, intr)
+            img = np.full((intr.height, intr.width, 3), 0.8)
+            rr = int(e[2]) + 3
+            ii, jj = np.mgrid[int(e[1]) - rr : int(e[1]) + rr + 1, int(e[0]) - rr : int(e[0]) + rr + 1]
+            uu, vv = jj.ravel() + 0.5, ii.ravel() + 0.5
+            ins = ellipse_signed_value(e, uu, vv) < 0
+            w, X, ok = reflected_directions(pose, intr, CORNEA, uu[ins], vv[ins])
+            t = np.min(np.where(w[ok] != 0, (np.sign(w[ok]) * half - X[ok]) / np.where(w[ok] != 0, w[ok], 1), np.inf), 1)
+            du, dv = uu[ins][ok] - e[0], vv[ins][ok] - e[1]
+            iris = 0.35 + 0.12 * np.sin(np.arctan2(dv, du) * 37) * np.cos(np.hypot(du, dv) / 4)
+            iris = np.where(np.hypot(du, dv) < 0.35 * e[2], 0.05, iris)
+            c = np.full((ins.sum(), 3), 0.3)
+            c[ok] = 0.3 * colour(X[ok] + t[:, None] * w[ok]) + 0.7 * iris[:, None] * np.array([0.9, 0.6, 0.4])
+            img[ii.ravel()[ins], jj.ravel()[ins]] = c
+            img = np.clip(img + r.normal(0, 0.01, img.shape), 0, 1)
+            e_fit = e + np.r_[r.normal(0, 0.3, 4), r.normal(0, 0.02)]
+            cands = pose_candidates(e_fit, intr, CORNEA)
+            truth.append(int(np.linalg.norm(cands["b1"].gaze - g) < np.linalg.norm(cands["b0"].gaze - g)))
+            frames.append(Frame(f"f{k}", np.stack([ndi.gaussian_filter(img[..., q], 1.5) for q in range(3)], -1), e_fit, cands))
+        return frames, np.array(truth)
+
+    right = tot = 0
+    margins = []
+    for seed in (100, 101):
+        frames, truth = capture(seed)
+        remove_iris(frames)
+        lab, _, m = choose(pair_scores(frames, intr, CORNEA, None))
+        right += int((lab == truth).sum())
+        tot += len(truth)
+        margins.append(m[-1]["flip_all"])
+    check("joint branch choice (simulated captures)", right == tot,
+          f"{right}/{tot} frames right over 2 captures (iris-dominated, reflection 30 %), flip-all margin {min(margins):.2f}")
+
+
 if __name__ == "__main__":
     t0 = time.time()
     for test in [test_eyenerf_parity, test_unprojection, test_sphere_and_apex, test_inverse_of_forward, test_direction_colour_round_trip, test_limbus_fit,
-                 test_limbus_under_eyelids, test_tilt_sign_cue]:
+                 test_limbus_under_eyelids, test_tilt_sign_cue, test_rim_reflection, test_joint_branch]:
         try:
             test()
         except Exception as ex:  # report and continue

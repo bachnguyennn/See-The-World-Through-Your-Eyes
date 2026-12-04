@@ -91,7 +91,8 @@ def sampson(C: np.ndarray, xy: np.ndarray) -> np.ndarray:
     return val / np.linalg.norm(2 * (P @ C)[:, :2], axis=1)
 
 
-def ransac_circle(xy, rng, thr=1.5, iters=400):
+def ransac_circle(xy, rng, thr=1.5, iters=400, r_range=None):
+    """r_range: optional (lo, hi) that a hypothesis' radius must lie in."""
     best = None
     for _ in range(iters):
         p = xy[rng.choice(len(xy), 3, replace=False)]
@@ -100,9 +101,13 @@ def ransac_circle(xy, rng, thr=1.5, iters=400):
         except np.linalg.LinAlgError:
             continue
         r = np.sqrt(max(k + cx * cx + cy * cy, 0.0))
+        if r_range is not None and not (r_range[0] <= r <= r_range[1]):
+            continue
         inl = np.abs(np.hypot(xy[:, 0] - cx, xy[:, 1] - cy) - r) < thr
         if best is None or inl.sum() > best.sum():
             best = inl
+    if best is None or best.sum() < 3:
+        raise RuntimeError("no circle of plausible radius fits the limbus edge points")
     p = xy[best]
     sol = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p**2).sum(1), rcond=None)[0]
     centre = sol[:2]
@@ -160,6 +165,7 @@ class EdgeParams:
     order: int = 3  # interpolation order for the profiles (cubic avoids pixel locking)
     min_slope: float = 0.02  # minimum step slope per pixel (on the feature)
     white_level: float = 0.97  # min-channel just outside must exceed this (bright sclera)
+    white_max: float = 2.0  # ... and stay below this (photos: brighter than sclera = a reflection, not sclera)
     clipped_level: float = 0.95  # min-channel just inside must stay below this (skip clipped arcs)
     outside_px: tuple = (1.0, 4.0)
     inside_px: tuple = (1.5, 4.0)
@@ -168,6 +174,7 @@ class EdgeParams:
     circle_thr: float = 1.5
     ellipse_thr: float = 0.5
     polish: bool = True
+    radius_tol: float | None = None  # first circle must be within this fraction of the coarse radius
     seed: int = 0
 
 
@@ -231,7 +238,7 @@ def radial_edges(feat, white, centre, r_lo, r_hi, prm: EdgeParams, mode: str) ->
     for k in range(len(ang)):
         dd = der[k]
         pk = np.nonzero((dd[1:-1] > dd[:-2]) & (dd[1:-1] >= dd[2:]) & (dd[1:-1] > prm.min_slope))[0] + 1
-        pk = [j for j in pk if j - i1 >= 0 and j + o1 < n and wh[k, j + o0 : j + o1].mean() > prm.white_level and wh[k, j - i1 : j - i0].mean() < prm.clipped_level]
+        pk = [j for j in pk if j - i1 >= 0 and j + o1 < n and prm.white_level < wh[k, j + o0 : j + o1].mean() < prm.white_max and wh[k, j - i1 : j - i0].mean() < prm.clipped_level]
         if not pk:
             continue
         j = pk[-1] if mode == "outer" else pk[int(np.argmax(dd[pk]))]
@@ -250,6 +257,12 @@ def _in_mask(mask: np.ndarray | None, xy: np.ndarray) -> np.ndarray:
     return mask[i, j]
 
 
+# Below this fraction of the limbus visible, the ellipse is poorly determined: on synthetic eyes with
+# lids and a rim-touching reflection, 68 % of fits under 0.25 coverage were > 2 px off, 24 % at
+# 0.25-0.30, 11 % at 0.30-0.35 and 3 % above (EyeNeRF DSC00188, which failed, had 0.22).
+RELIABLE_COVERAGE = 0.30
+
+
 def angular_coverage(xy: np.ndarray, centre, bins: int = 72) -> float:
     """Fraction of directions around `centre` that contain at least one edge point."""
     if not len(xy):
@@ -260,7 +273,8 @@ def angular_coverage(xy: np.ndarray, centre, bins: int = 72) -> float:
 
 def photo_edge_params(img: np.ndarray, coarse: tuple[float, float, float], aperture: np.ndarray | None) -> EdgeParams:
     """EdgeParams for real photos: the sclera test is relative to this eye's own sclera brightness
-    (median min-channel inside the eye opening, outside 1.2x the iris) instead of 0.97, only truly
+    (median min-channel inside the eye opening, outside 1.2x the iris): 0.75-1.15x of it instead of
+    > 0.97, only truly
     saturated arcs count as clipped, and the first search band is narrower because the iris
     landmarks already give the radius to ~10 %."""
     H, W = img.shape[:2]
@@ -270,8 +284,12 @@ def photo_edge_params(img: np.ndarray, coarse: tuple[float, float, float], apert
     if aperture is not None:
         sel &= aperture
     mn = img.min(-1)
-    white = 0.75 * float(np.median(mn[sel])) if sel.sum() >= 30 else 0.0
-    return EdgeParams(white_level=white, clipped_level=0.985, first_band=(0.75, 1.35))
+    sclera = float(np.median(mn[sel])) if sel.sum() >= 30 else None
+    white, white_max = (0.75 * sclera, 1.15 * sclera) if sclera else (0.0, 2.0)
+    # radius_tol: MediaPipe's iris radius was within 3 % of the fitted limbus on the EyeNeRF captures
+    # white_max: a reflection that reaches the rim (a window, a lamp) is brighter than the sclera; its
+    # inner edge would otherwise pass as a limbus step at ~0.8 r (seen on EyeNeRF DSC00188)
+    return EdgeParams(white_level=white, white_max=white_max, clipped_level=0.985, first_band=(0.75, 1.35), radius_tol=0.10)
 
 
 def refine_limbus(img: np.ndarray, coarse: tuple[float, float, float], prm: EdgeParams | None = None, method: str = "",
@@ -287,7 +305,8 @@ def refine_limbus(img: np.ndarray, coarse: tuple[float, float, float], prm: Edge
     p1 = p1[_in_mask(aperture, p1)]
     if len(p1) < 20:
         raise RuntimeError(f"too few limbus edge points ({len(p1)}) around the coarse circle")
-    cc, rc, _ = ransac_circle(p1, rng, prm.circle_thr)
+    r_range = (r0 * (1 - prm.radius_tol), r0 * (1 + prm.radius_tol)) if prm.radius_tol else None
+    cc, rc, _ = ransac_circle(p1, rng, prm.circle_thr, r_range=r_range)
     p2 = radial_edges(feat, white, cc, rc - prm.second_band_px, rc + prm.second_band_px, prm, "max")
     p2 = p2[_in_mask(aperture, p2)]
     if len(p2) < 20:
