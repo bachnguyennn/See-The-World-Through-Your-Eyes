@@ -183,3 +183,20 @@ def choose_branch(cands: dict[str, EyePose], cue_xy: np.ndarray, intr: Intrinsic
         "predicted_px": {k: v.tolist() for k, v in E.items()},
         "cue_sigma_mm": cue_sigma_mm,
     }
+
+
+def fit_photo_eye(img: np.ndarray, which: str = "auto", model_path: str | None = None):
+    """MediaPipe -> eye, eye-opening mask, limbus fit (photo edge parameters, eyelids masked).
+
+    Returns (eye, aperture, fit) or raises RuntimeError with a reason."""
+    from limbus import photo_edge_params, refine_limbus
+
+    eyes = detect_eyes(img, model_path)
+    if not eyes:
+        raise RuntimeError("MediaPipe found no face")
+    eye = pick_eye(eyes, which)
+    # eye opening, shrunk a little so lid and lash edges right at the contour are excluded too
+    aperture = eye.aperture_mask(img.shape, erode_px=max(1.0, 0.06 * eye.iris_radius))
+    fit = refine_limbus(img, eye.coarse_circle, photo_edge_params(img, eye.coarse_circle, aperture), "mediapipe", aperture)
+    fit.extra["eyes_found"] = [e.side for e in eyes]
+    return eye, aperture, fit

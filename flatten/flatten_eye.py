@@ -7,7 +7,10 @@ A single limbus ellipse fixes the tilt of the eye but not its sign: two mirror-i
 equally well. One is right; the other's gaze is off by about 2x the eye's tilt (reflected directions
 by about 2.9x). --init mediapipe resolves this from the face: it finds the eye and iris with Face
 Mesh, masks the eyelids, and picks the branch whose eyeball centre lands nearer the eye corners
-(--branch auto, its default). If that cue is weak it writes both branches. Without a face, the
+(--branch auto, its default). If that cue is weak it writes both branches. For a capture of several
+frames (static camera and room, e.g. EyeNeRF), joint_branch.py chooses every frame's branch from the
+reflections themselves, which proved more dependable than the face cue; pass its choice as --branch.
+Without a face, the
 default --branch both writes b0/ and b1/; --branch frontal assumes the eye looks at the camera (gaze
 error about 1x the tilt).
 
@@ -36,7 +39,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from geometry import CorneaModel, Intrinsics, pose_candidates, shrink_ellipse, weak_perspective  # noqa: E402
-from limbus import EdgeParams, LimbusFit, locate_eye_region, mask_ellipse, photo_edge_params, refine_limbus, to_float_rgb  # noqa: E402
+from limbus import RELIABLE_COVERAGE, EdgeParams, LimbusFit, locate_eye_region, mask_ellipse, refine_limbus, to_float_rgb  # noqa: E402
 from render import default_views, fill_nearest, render_panorama, render_view, to_uint8, views_from_transforms  # noqa: E402
 
 RIM_PX = 2.0
@@ -134,28 +137,25 @@ def main() -> None:
     fit, coarse, init_note = None, (), args.init
     eye, aperture, mp_report = None, None, None
     if args.init == "mediapipe":
-        from mediapipe_adapter import detect_eyes, pick_eye
+        from mediapipe_adapter import fit_photo_eye
 
-        eyes = detect_eyes(img, args.mp_model)
-        if not eyes:
-            sys.exit("MediaPipe found no face. For close-ups of a single eye use --init region / roi / mask.")
-        eye = pick_eye(eyes, args.eye)
-        coarse = eye.coarse_circle
-        # eye opening, shrunk a little so lid and lash edges right at the contour are excluded too
-        aperture = eye.aperture_mask(img.shape, erode_px=max(1.0, 0.06 * eye.iris_radius))
         try:
-            fit = refine_limbus(img, coarse, photo_edge_params(img, coarse, aperture), "mediapipe", aperture)
+            eye, aperture, fit = fit_photo_eye(img, args.eye, args.mp_model)
         except RuntimeError as ex:
-            sys.exit(f"limbus fit failed after MediaPipe found the eye: {ex}")
+            sys.exit(f"{ex}. For close-ups of a single eye without a face use --init region / roi / mask.")
+        coarse = eye.coarse_circle
         ellipse = fit.ellipse
-        mp_report = {"eye": eye.to_dict(), "eyes_found": [e.side for e in eyes]}
+        mp_report = {"eye": eye.to_dict(), "eyes_found": fit.extra.pop("eyes_found")}
         cov = fit.extra.get("angular_coverage", 1.0)
         if eye.iris_radius < 25:
             print(f"warning: the iris is only {2 * eye.iris_radius:.0f} px across; the limbus ellipse, and so the tilt, "
                   "can be off by several degrees (or far more when the photo is upscaled or blurred)")
-        if cov < 0.5:
-            print(f"warning: the eyelids hide most of the limbus (edge points cover {100 * cov:.0f} % of it); "
-                  "the ellipse, and so the tilt, is less reliable")
+        if cov < RELIABLE_COVERAGE:
+            print(f"WARNING: only {100 * cov:.0f} % of the limbus is visible (eyelids, reflections at the rim); "
+                  "the ellipse is poorly determined and the pose is probably wrong - check overlay.png")
+        elif cov < 0.4:
+            print(f"warning: only {100 * cov:.0f} % of the limbus is visible; the tilt is less reliable")
+        mp_report["fit_reliable"] = bool(cov >= RELIABLE_COVERAGE)
     elif args.init == "mask":
         if not args.mask:
             sys.exit("--init mask needs --mask")
