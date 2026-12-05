@@ -32,7 +32,7 @@ from geometry import (  # noqa: E402
 )
 from limbus import EdgeParams, photo_edge_params, refine_limbus  # noqa: E402
 from mediapipe_adapter import EyeObservation, choose_branch, eyeball_centre_image  # noqa: E402
-from joint_branch import Frame, choose, pair_scores, remove_iris  # noqa: E402
+from joint_branch import Frame, choose, pair_scores, panorama_scores, remove_iris  # noqa: E402
 from render import make_view, render_view  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -363,17 +363,20 @@ def test_joint_branch() -> None:
             frames.append(Frame(f"f{k}", np.stack([ndi.gaussian_filter(img[..., q], 1.5) for q in range(3)], -1), e_fit, cands))
         return frames, np.array(truth)
 
-    right = tot = 0
+    right = right_p = tot = 0
     margins = []
     for seed in (100, 101):
         frames, truth = capture(seed)
         remove_iris(frames)
+        lab_p, _, _ = choose(panorama_scores(frames, intr, CORNEA))
+        right_p += int((lab_p == truth).sum())
         lab, _, m = choose(pair_scores(frames, intr, CORNEA, None))
         right += int((lab == truth).sum())
         tot += len(truth)
         margins.append(m[-1]["flip_all"])
-    check("joint branch choice (simulated captures)", right == tot,
-          f"{right}/{tot} frames right over 2 captures (iris-dominated, reflection 30 %), flip-all margin {min(margins):.2f}")
+    check("joint branch choice (simulated captures)", right == tot and right_p == tot,
+          f"{right}/{tot} (pixels) and {right_p}/{tot} (panorama) frames right over 2 captures (iris-dominated, reflection 30 %), "
+          f"pixel flip-all margin {min(margins):.2f}")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,13 @@ So for every pair of frames and every pair of branches we
   2. place the scene points along them at a distance D from the eye (default: the eye-camera distance),
   3. find with the exact inverse map where frame j's cornea reflects those points (pose j), and
   4. correlate the colours (zero-mean NCC on lightly blurred images, both directions averaged).
-The labelling with the highest mean pairwise agreement wins. This needs no anatomy or landmarks, unlike
+The labelling with the highest mean pairwise agreement wins.
+
+That pixel-to-pixel comparison (--compare pixels) needs poses accurate to about a degree. On real photos
+with half the limbus hidden they are often off by several degrees, so the default (--compare panorama)
+maps each frame onto one camera-frame sky (scene at infinity), blurs it by --blur-deg and compares the
+panoramas. On the EyeNeRF capture_1 that agreed with where the toys appear (7/7 frames that the toys
+decide); the pixel comparison did not. Both get 30/30 on the synthetic sets. This needs no anatomy or landmarks, unlike
 the single-image MediaPipe cue, which is reported next to it for comparison.
 
 The iris texture moves with the eye and would dominate the comparison on dark, textured irises with a
@@ -239,6 +245,47 @@ def panorama(f: Frame, branch: str, intr: Intrinsics, cornea: CorneaModel, width
     return out.reshape(height, width, 3)
 
 
+def sky_directions(width: int, height: int) -> np.ndarray:
+    """Equirectangular grid of unit directions in the camera frame, centred on the direction back to the
+    camera (-z), latitude up the image (-y). The same grid for every frame, so panoramas compare directly."""
+    lon = (np.arange(width) + 0.5) / width * 2 * np.pi - np.pi
+    lat = np.pi / 2 - (np.arange(height) + 0.5) / height * np.pi
+    lon, lat = np.meshgrid(lon, lat)
+    return np.stack([np.cos(lat) * np.sin(lon), -np.sin(lat), -np.cos(lat) * np.cos(lon)], -1).reshape(-1, 3)
+
+
+def panorama_scores(frames: list[Frame], intr, cornea, blur_deg: float = 6.0, width: int = 256, min_px: int = 200) -> np.ndarray:
+    """S[i, j, bi, bj] from whole panoramas: each frame's reflection is mapped onto one camera-frame sky
+    (scene at infinity) for both branches, blurred by blur_deg so that pose errors of several degrees
+    (common when only part of the limbus is visible) do not destroy the agreement, then compared by NCC
+    where both cover. Coarser than pair_scores but much more tolerant; it agreed with the toy check on
+    the EyeNeRF capture where pair_scores did not."""
+    height = width // 2
+    dirs = sky_directions(width, height)
+    s = blur_deg / (360.0 / width)
+    P = {}
+    for k, f in enumerate(frames):
+        for b in ("b0", "b1"):
+            uv, ok = inverse_map(f.cands[b], intr, cornea, dirs)
+            ok &= f.valid_uv(uv)
+            im = np.zeros((len(uv), 3))
+            im[ok] = f.sample(uv[ok])  # minus the iris texture, if remove_iris() estimated one
+            im, m = im.reshape(height, width, 3), ok.reshape(height, width).astype(float)
+            w = ndi.gaussian_filter(m, s, mode=("nearest", "wrap"))
+            im = np.stack([ndi.gaussian_filter(im[..., c] * m, s, mode=("nearest", "wrap")) for c in range(3)], -1) / np.maximum(w, 1e-6)[..., None]
+            P[k, b] = (im, w > 0.5)
+    n = len(frames)
+    S = np.full((n, n, 2, 2), np.nan)
+    B = ("b0", "b1")
+    for i, j in itertools.combinations(range(n), 2):
+        for a, b in itertools.product(range(2), range(2)):
+            (A, ma), (C, mc) = P[i, B[a]], P[j, B[b]]
+            m = ma & mc
+            if m.sum() >= min_px:
+                S[i, j, a, b] = S[j, i, b, a] = ncc(A[m], C[m])
+    return S
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("images", nargs="+", type=Path)
@@ -253,6 +300,10 @@ def main() -> None:
     ap.add_argument("--scene-distance", default="camera",
                     help="mm from the eye at which reflected scene points are placed: 'camera' (default, the "
                          "eye-camera distance), a number, or 'inf'")
+    ap.add_argument("--compare", choices=["panorama", "pixels"], default="panorama",
+                    help="panorama (default): compare blurred whole-sky panoramas, tolerant of pose errors of several "
+                         "degrees (real photos); pixels: map cornea pixels frame to frame (sharper, needs accurate poses)")
+    ap.add_argument("--blur-deg", type=float, default=6.0, help="panorama blur for --compare panorama")
     ap.add_argument("--keep-iris", action="store_true",
                     help="compare raw colours (default: subtract the iris texture estimated across frames, if >= 3)")
     ap.add_argument("--panorama", default="1024x512", help="WxH of the panoramas written for the chosen branches, or 'none'")
@@ -310,11 +361,13 @@ def main() -> None:
         sys.exit("need at least two frames with a reliable limbus fit")
     if len(frames) >= 3 and not args.keep_iris:
         remove_iris(frames)
-    S = pair_scores(frames, intr, cornea, dist)
+    S = panorama_scores(frames, intr, cornea, args.blur_deg) if args.compare == "panorama" else pair_scores(frames, intr, cornea, dist)
     lab, best_v, margins = choose(S)
     B = ("b0", "b1")
     report = {
-        "scene_distance": args.scene_distance,
+        "compare": args.compare,
+        "blur_deg": args.blur_deg if args.compare == "panorama" else None,
+        "scene_distance": args.scene_distance if args.compare == "pixels" else "inf",
         "iris_removed": frames[0].iris is not None,
         "objective_mean_ncc": best_v,
         "flip_all_margin": margins[-1]["flip_all"],
