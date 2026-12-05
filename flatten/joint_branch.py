@@ -13,7 +13,7 @@ The labelling with the highest mean pairwise agreement wins.
 That pixel-to-pixel comparison (--compare pixels) needs poses accurate to about a degree. On real photos
 with half the limbus hidden they are often off by several degrees, so the default (--compare panorama)
 maps each frame onto one camera-frame sky (scene at infinity), blurs it by --blur-deg and compares the
-panoramas. On the EyeNeRF capture_1 that agreed with where the toys appear (7/7 frames that the toys
+panoramas, without the iris subtraction (see --remove-iris). On the EyeNeRF capture_1 that agreed with where the toys appear (7/7 frames that the toys
 decide); the pixel comparison did not. Both get 30/30 on the synthetic sets. This needs no anatomy or landmarks, unlike
 the single-image MediaPipe cue, which is reported next to it for comparison.
 
@@ -304,8 +304,11 @@ def main() -> None:
                     help="panorama (default): compare blurred whole-sky panoramas, tolerant of pose errors of several "
                          "degrees (real photos); pixels: map cornea pixels frame to frame (sharper, needs accurate poses)")
     ap.add_argument("--blur-deg", type=float, default=6.0, help="panorama blur for --compare panorama")
-    ap.add_argument("--keep-iris", action="store_true",
-                    help="compare raw colours (default: subtract the iris texture estimated across frames, if >= 3)")
+    ap.add_argument("--remove-iris", choices=["auto", "yes", "no"], default="auto",
+                    help="subtract the iris texture estimated across frames (needs >= 3). auto: yes for --compare "
+                         "pixels, no for panorama. When the head barely moves (EyeNeRF capture_1) the reflection stays "
+                         "put on the cornea, the median absorbs it and the subtraction removes the signal; use yes "
+                         "only when reflections move a lot across the cornea between frames")
     ap.add_argument("--panorama", default="1024x512", help="WxH of the panoramas written for the chosen branches, or 'none'")
     args = ap.parse_args()
 
@@ -359,7 +362,7 @@ def main() -> None:
 
     if len(frames) < 2:
         sys.exit("need at least two frames with a reliable limbus fit")
-    if len(frames) >= 3 and not args.keep_iris:
+    if len(frames) >= 3 and (args.remove_iris == "yes" or (args.remove_iris == "auto" and args.compare == "pixels")):
         remove_iris(frames)
     S = panorama_scores(frames, intr, cornea, args.blur_deg) if args.compare == "panorama" else pair_scores(frames, intr, cornea, dist)
     lab, best_v, margins = choose(S)

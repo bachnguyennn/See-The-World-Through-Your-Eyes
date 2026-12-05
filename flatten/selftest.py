@@ -313,7 +313,9 @@ def test_rim_reflection() -> None:
 
 
 def test_joint_branch() -> None:
-    """Simulated capture: static textured room, the eye moving and tilting 6-14 deg over 5 frames, each
+    """Panorama mode is run with the iris subtraction here (this bright, patterned iris under a 30 %
+    reflection needs it; the real capture_1 needs it off, see --remove-iris).
+    Simulated capture: static textured room, the eye moving and tilting 6-14 deg over 5 frames, each
     cornea image rendered by exact reflection over a strong iris texture (reflection only 30 % of the
     brightness), ellipses perturbed by 0.3 px. The joint choice must recover every frame's branch."""
     intr = Intrinsics.from_focal(26000, 2400, 1600)
