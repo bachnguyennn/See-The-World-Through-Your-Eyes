@@ -1,0 +1,139 @@
+\documentclass[12pt, letterpaper, twoside]{article}
+\usepackage{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage[runin]{abstract}
+\usepackage{titling}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\usepackage{helvet}
+\usepackage{csquotes}
+\usepackage{graphicx}
+\usepackage{parskip}
+\usepackage{etoolbox}
+% --- additions for this report ---
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\input{preamble.tex}
+
+
+\title{\textbf{Seeing the World Through Your Eyes\\Recovering Scenes from Corneal Reflections}}
+\runningtitle{Scenes from Corneal Reflections}
+\author{Bach Nguyen \and Thanh Long Le}
+\runningauthor{Nguyen and Le}
+\affiliation{Ontario Tech University}
+\department{Faculty of Science, Computer Science}
+\memoid{Computer Vision I Course Project}
+\theyear{2026}
+\mydate{December 3, 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+A pink shape occupies a small patch of a photographed eye. Can we recover enough of the reflection to identify it? We fit the boundary of the cornea, estimate its orientation and trace reflected light to produce a flat perspective image. In a public capture, the recovered view shows three coloured toys on a round table. Using nine photographs of the same scene, we also train a neural radiance field to render it from nearby viewpoints. Synthetic eyes with known poses let us test the ambiguous tilt direction separately from the fidelity of the rendered scene. The results show which parts of the scene survive the unwarping and where the limited sampling of the reflection leaves fine detail unresolved.
+\keywords{corneal imaging, geometric unwarping, neural radiance fields, computational photography}
+\end{abstract}
+\thispagestyle{firstpage}\clearpage
+\section{From an eye photograph to a scene}
+Figure~\ref{fig:recovery} follows one reflection through the project. The bright marks inside the iris occupy a small part of the photograph, yet their positions and colours carry information about objects outside the camera's direct view. Our first task is to identify which direction in the scene corresponds to each of those pixels. Our second task uses a moving observer and a fixed camera to recover how the objects appear from another viewpoint.
+\begin{figure}[htbp]\centering
+\includegraphics[width=.32\linewidth]{figures/eye.png}\hfill
+\includegraphics[width=.32\linewidth]{figures/flat.png}\hfill
+\includegraphics[width=.32\linewidth]{figures/scene.png}
+\caption{Left: fitted outline in a real eye photograph (Capture 1, frame 191). Middle: the flat view sampled from that photograph using the tilt selected across the capture. Right: a separately trained EyeNeRF rendering from nine photographs. The pink toy is visible in all three images. Capture courtesy of Alzayer et al.~\cite{alzayer2024eyes}.}\label{fig:recovery}
+\end{figure}
+\section{Locate the cornea and estimate its pose}\label{sec:geometry}
+On real photographs, MediaPipe iris landmarks~\cite{iris} provide an initial iris centre and radius. The eyelid contour limits the search to the visible eye opening. We sample brightness transitions along radial lines near the expected rim, reject inconsistent edge points with RANSAC, and refine an ellipse on the remaining points. Eyelids can hide much of the rim even when the reflection itself is visible. In Capture 1, two of eleven photographs fell below the 30\% angular-coverage threshold. We kept the remaining nine.
+We use the cornea model of Nishino and Nayar~\cite{nishino2006corneal}. In a coordinate frame with the corneal apex at the origin and the optical axis of the eye along $z$, the corneal surface is an ellipsoid of revolution:
+\begin{equation}
+    x^2 + y^2 + p\,z^2 - 2Rz = 0, \qquad p = 1 - e^2,
+    \label{eq:cornea}
+\end{equation}
+with apex radius of curvature $R = 7.8$\,mm and eccentricity $e = 0.5$. The cornea ends at the \emph{limbus}, the boundary between the iris and the white of the eye, which lies in the plane $z = t_b$ with $t_b = 2.18$\,mm. Substituting into Eq.~\eqref{eq:cornea} gives the limbus radius
+\begin{equation}
+    r_L = \sqrt{2Rt_b - p\,t_b^2} \approx 5.52\,\text{mm},
+\end{equation}
+which we also use in the synthetic eye.
+
+\paragraph{Pose from the limbus.} The limbus is a circle of known radius. Seen by a camera with focal length $f$ (in pixels), it projects to an ellipse with semi-major axis $a$ and semi-minor axis $b$ (in pixels). Under a weak-perspective approximation, the distance from the camera to the limbus centre and the tilt of the eye's optical axis away from the camera's viewing direction are
+\begin{equation}
+    d \approx \frac{f\,r_L}{a}, \qquad \tau = \arccos\!\left(\frac{b}{a}\right),
+    \label{eq:pose}
+\end{equation}
+and the direction of the tilt is given by the orientation $\phi$ of the ellipse's minor axis in the image. Together with the ellipse centre, this fixes the 3D position and orientation of the cornea, up to a two-fold ambiguity: tilting by $+\tau$ or $-\tau$ about the major axis produces the same ellipse.
+
+
+The weak-perspective estimate helps interpret the ellipse. Our implementation unprojects the fitted ellipse with the calibrated camera to obtain two candidate poses. For a fixed scene, the correct candidates should place reflected features in corresponding directions across photographs. We score agreement between frames to choose a set of tilts jointly. A partly occluded rim or a weak reflection can leave either direction plausible.
+\section{Recover a flat view from one reflection}
+\paragraph{Reflection.} For a camera ray with unit direction $\mathbf{v}$ that meets the cornea at point $\mathbf{p}$ with outward unit normal $\mathbf{n}$, the reflected direction is
+\begin{equation}
+    \mathbf{r} = \mathbf{v} - 2(\mathbf{v}\cdot\mathbf{n})\,\mathbf{n},
+    \label{eq:reflect}
+\end{equation}
+where $\mathbf{n}$ is the normalised gradient of Eq.~\eqref{eq:cornea}, $\nabla F = (2x,\; 2y,\; 2pz - 2R)$, oriented to point away from the eye. Each cornea pixel therefore corresponds to one direction in the scene. Because the cornea is convex, pixels near the limbus cover a much larger range of directions than pixels near the apex, so the recovered image is sharpest near its centre.
+
+
+To produce a perspective image, we work backwards from each output pixel. Its viewing direction determines the required reflection direction. We solve for the point on the curved surface whose normal satisfies the reflection law, project that point into the eye photograph, and interpolate the colour there. This constructs a regular image grid without gaps between scattered source samples. The renderer tracks which directions lie inside the visible corneal region. The 2D view in Figure~\ref{fig:recovery} has full reported sampling coverage. Its 512-by-512 output grid enlarges the measured reflection; the pink toy's outline is discernible while its fine surface texture remains unresolved.
+\section{Reconstruct the scene across nine photographs}
+Stage 2 uses the method and code of Alzayer et al.~\cite{alzayer2024eyes} (the \texttt{cornea} method in Nerfstudio~\cite{tancik2023nerfstudio}). Each training ray starts at the camera, reflects off the cornea of the corresponding frame, and continues into the radiance field. The per-frame cornea poses are refined during training, and a texture field models the iris. We train for 30{,}000 iterations.
+
+
+For the real capture, our preprocessing replaces the fitted eye outline for the matched eye in each retained photograph. The centre and horizontal radius initialize the cornea geometry. The tilt selected for the flat view is used in the geometric unwarping; EyeNeRF estimates its rotations during training. As the observer moves, the cornea reflects a common object from slightly different positions. These measurements allow the trained field to render the three toys and their supporting table from nearby viewpoints. Without a reference photograph at a matching real viewpoint, we report their recognizability qualitatively.
+\section{Test the reconstruction with known geometry}
+We render eye images in Blender (Cycles) from a scene file shared by all our datasets. An eye model with the cornea of Section~\ref{sec:geometry} is placed in front of the scene and photographed by a fixed camera. For each of 30 frames the eye is moved randomly by up to $\pm$\texttt{move} sideways and $\pm$\texttt{move\_depth} along the camera axis, and its gaze is perturbed by up to $10^\circ$, imitating a person moving their head slightly in front of a tripod-mounted camera. For every frame the generator records the eye centre, gaze direction, corneal apex position in camera coordinates and limbus radius in pixels.
+
+Ground-truth views are rendered from the corneal apex at the eye's rest position: a $3\times3$ grid of $512\times512$ images with a $70^\circ$ field of view, spaced $20^\circ$ apart in yaw and pitch. These are the views a camera would see if it sat where the eye is.
+
+Table~\ref{tab:datasets} compares the two configurations. \texttt{synth\_mirror} uses a long lens close to the eye, so the cornea is large in the image but the eye moves little. \texttt{synth\_mirror\_wide} uses a wider lens further away and much larger eye motion, giving more parallax but fewer pixels on the cornea.
+
+\begin{table}[h]
+    \centering
+    \caption{Synthetic dataset configurations.}
+    \label{tab:datasets}
+    \begin{tabular}{lcc}
+        \toprule
+                                          & \texttt{synth\_mirror} & \texttt{synth\_mirror\_wide} \\
+        \midrule
+        Lens focal length                 & 167\,mm                & 55\,mm                       \\
+        Camera-to-eye distance            & 0.5\,m                 & 0.6\,m                       \\
+        Image resolution                  & $2000\times1334$       & $5000\times3334$             \\
+        Limbus radius in image            & 99--109\,px            & 65--78\,px                   \\
+        Eye motion (sideways / depth)     & $\pm1.5$ / $\pm2$\,cm  & $\pm10$ / $\pm5$\,cm         \\
+        Gaze jitter                       & $10^\circ$             & $10^\circ$                   \\
+        Frames                            & 30                     & 30                           \\
+        Render samples per pixel          & 2048                   & 2048                         \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+\paragraph{Choosing the tilt.} Against the known Blender poses, the cross-frame selector chose the correct tilt branch in 30 of 30 frames on \texttt{synth\_mirror} and 30 of 30 on \texttt{synth\_myroom}. This counts a binary decision per frame. Image quality requires a separate test against rendered scene views.
+\paragraph{Novel views.} On \texttt{synth\_mirror\_wide}, the mean across nine reference views was 11.12 dB PSNR, 0.462 SSIM and 0.770 LPIPS. Upward views averaged 13.35 dB, level views 10.56 dB and downward views 9.43 dB. These values describe the synthetic room; the source of the pitch dependence remains uncertain. Applying the tested diffusion refinement to the same renders gave 10.91 dB, 0.433 SSIM and 0.822 LPIPS. All three measures favoured the original renders. We therefore retained the geometry-based outputs for the demonstration.
+\section{Live demonstration and limitations}
+The browser viewer opens a JPEG, PNG or WebP photograph locally. The user drags from the iris centre to its outer edge, then selects the reflected object and adjusts the field of view. The preview assumes a front-facing eye and uses this manual ring. The calibrated offline pipeline instead fits an ellipse and can use the other photographs to resolve tilt. The viewer displays the source alongside the recovered scene and exports the latter as a PNG.
+
+Small glints can be softened using neighbouring colours. Sharpening and contrast adjustments make existing edges easier to inspect. Where glare saturates the sensor, the underlying scene colour is unknown. A useful capture should put a large, well-lit object in the reflection, keep the cornea in focus and avoid a flash pointed at the eye. A direct reference photograph taken from near the eye would make a future real-scene evaluation possible. Volunteer captures would require consent.
+\section{Conclusion}
+In one eye photograph the pink toy occupies a small patch within the iris. Fitting the cornea and tracing its reflected rays puts that patch back into a recognizable scene with two other toys and a table. Nine photographs provide enough changes in viewpoint to render the same arrangement in 3D. The remaining uncertainty concerns the details of the toys and room, where the reflection supplies few independent measurements.
+\section*{Acknowledgements}
+We thank Alzayer et al. for releasing the real capture and EyeNeRF implementation.
+\begin{thebibliography}{9}
+\bibitem{nishino2006corneal} K. Nishino and S. K. Nayar. The corneal imaging system. \emph{International Journal of Computer Vision}, 70, 2006.
+\bibitem{alzayer2024eyes} H. Alzayer, K. Zhang, B. Y. Feng, C. A. Metzler and J.-B. Huang. Seeing the World through Your Eyes. \emph{CVPR}, 2024. \url{https://world-from-eyes.github.io/}
+\bibitem{tancik2023nerfstudio} M. Tancik et al. Nerfstudio: A Modular Framework for Neural Radiance Field Development. \emph{SIGGRAPH}, 2023.
+\bibitem{iris} A. Ablavatski, I. Grishchenko and M. Grundmann. MediaPipe Iris: Real-time iris tracking and depth estimation. Google Research, 2020.
+\end{thebibliography}
+\clearpage
+\appendix
+\section{Reproducing the two outputs}
+\begingroup\raggedright For the offline flat view, run \texttt{flatten/joint\_branch.py} on a sequence taken with a fixed camera. Use the chosen branch for the target frame when running \texttt{flatten/flatten\_eye.py} with the capture intrinsics. The forward perspective image is saved as \texttt{view\_forward.png}. For the browser demonstration open \texttt{Live reflection.html} and select a sample or local photograph.\par\endgroup
+
+For the real 3D run, \texttt{flatten/to\_eyenerf.py} writes the fitted outlines into the capture transforms and can exclude the unreliable frames. Use the resulting capture directory with the project's EyeNeRF installation. The training command below follows the released method.
+\begin{verbatim}
+ns-train cornea --data <capture> --output_dir <outputs> \
+  --experiment_name <name> \
+  --pipeline.model.rot-loss-mult 0.1 \
+  --pipeline.model.use-texture-field True
+\end{verbatim}
+\end{document}

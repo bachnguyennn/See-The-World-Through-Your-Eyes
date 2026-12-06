@@ -6,3 +6,14 @@ renders/
 refined/
 data/
 *.csv
+
+.DS_Store
+/brag-output/brag-plan.md
+/brag-output/work/
+/Course report/*.zip
+/Course report/*.aux
+/Course report/*.log
+/Course report/*.out
+/Course report/*.fls
+/Course report/*.fdb_latexmk
+/Course report/*.synctex.gz
