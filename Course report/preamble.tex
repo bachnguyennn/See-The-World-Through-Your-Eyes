@@ -1,0 +1,17 @@
+% Independent implementation of the cover and running-page layout shown in
+% Xavier Sanchez's Tech Report ala MIT AI Lab (1981), Overleaf Gallery.
+\renewcommand{\familydefault}{\sfdefault}
+\geometry{inner=1in,outer=1in,top=.8in,bottom=.85in,headheight=16pt}
+\newcommand{\runningtitle}[1]{\def\shorttitle{#1}}
+\newcommand{\runningauthor}[1]{\def\shortauthor{#1}}
+\newcommand{\affiliation}[1]{\def\school{#1}}
+\newcommand{\department}[1]{\def\dept{#1}}
+\newcommand{\memoid}[1]{\def\memo{#1}}
+\newcommand{\theyear}[1]{\def\reportyear{#1}}
+\newcommand{\mydate}[1]{\def\reportdate{#1}}
+\newcommand{\keywords}[1]{\par\medskip\noindent\textbf{Keywords:} #1}
+\fancypagestyle{firstpage}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\fancyfoot[L]{\small\bfseries\school\ -- \reportyear}}
+\pagestyle{fancy}\fancyhf{}\fancyhead[LO,RE]{\small\shorttitle}\fancyhead[LE,RO]{\small\shortauthor}\fancyfoot[LE,RO]{\thepage}
+\renewcommand{\maketitle}{\begin{center}\bfseries\school\\\dept\end{center}\vspace{.4in}
+\noindent{\bfseries\memo\hfill\reportdate}\par\vspace{.85in}
+\begin{center}{\LARGE\thetitle\par}\vspace{.22in}{\large\bfseries by\par}\medskip{\large\begin{tabular}[t]{c}\theauthor\end{tabular}\par}\end{center}\vspace{.36in}}
