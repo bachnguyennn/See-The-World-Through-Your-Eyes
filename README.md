@@ -1,5 +1,7 @@
 # Reconstructing a scene from a laptop webcam eye reflection
 
+[Try the four-panel Real-ESRGAN and ControlNet demo](restoration/SEMANTIC.md) with local or optional vision-guided prompts.
+
 For a clearer preview, turn on **AI restoration** and **Boost contrast** in the viewer. See the [GPU and training guide](restoration/README.md) for optional diffusion, sample outputs and retraining.
 
 Start with one measurable question. Can someone looking only at the flattened reflection tell where a large object was placed?

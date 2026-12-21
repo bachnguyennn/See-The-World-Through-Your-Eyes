@@ -1,5 +1,7 @@
 # Restore an eye reflection
 
+[Try the four-panel Real-ESRGAN and ControlNet demo](SEMANTIC.md) with local or optional vision-guided prompts.
+
 ## Use the trained model now
 
 Open [the viewer](../Eye%20reflection%20demo/Live%20reflection.html) in Chrome. Start with **Use sample**, then enable **AI restoration** and **Boost contrast**. Toggle restoration off to compare. Leave sharpening off initially to avoid amplifying pixel edges. The [comparison](../Eye%20reflection%20demo/AI%20comparison.png) shows the unedited sample on the left and restoration plus contrast on the right.
