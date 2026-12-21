@@ -1,0 +1,4 @@
+# Keep the camera environment separate from the CUDA environment.
+mediapipe==0.10.32
+opencv-contrib-python>=4.10,<5
+numpy>=1.26,<3

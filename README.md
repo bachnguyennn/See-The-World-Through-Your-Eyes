@@ -1,5 +1,7 @@
 # Reconstructing a scene from a laptop webcam eye reflection
 
+[Start the live webcam viewer](restoration/LIVE.md) for automatic iris tracking, a flat preview and 12-frame burst capture.
+
 [Try the four-panel Real-ESRGAN and ControlNet demo](restoration/SEMANTIC.md) with local or optional vision-guided prompts.
 
 For a clearer preview, turn on **AI restoration** and **Boost contrast** in the viewer. See the [GPU and training guide](restoration/README.md) for optional diffusion, sample outputs and retraining.
