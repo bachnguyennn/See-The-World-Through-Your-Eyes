@@ -17,7 +17,13 @@ python -m pip install -r restoration/requirements.txt
 python restoration/diffusion.py "Eye reflection demo/Fused reflection.png"
 ```
 
-Use a viewer-exported flat PNG in place of the sample. Avoid raw eyes and comparison boards. The first run downloads [Stable Diffusion x4](https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler). Inference runs on your machine. The default checks free VRAM at startup. It selects full CUDA at 10 GiB free, model offload at 6–10 GiB and sequential offload below 6 GiB. These are tuning heuristics. If CUDA runs out of memory, close other GPU applications and retry with `--mode model`, then `--mode sequential` for the slowest, lowest-memory option. The older `--offload` flag still selects model offload. The script reduces the input to 128 × 128 for the [4× pipeline](https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/upscale). It renders two seeds into `outputs/diffusion`, each with a contact sheet, generated candidate and blended output. The blend keeps the input's broad colours and adds bounded high-frequency changes. Try `--strength 0.3` for a lighter effect. It controls the blend only.
+Use a viewer-exported flat PNG in place of the sample. Avoid raw eyes and comparison boards. The first run downloads [Stable Diffusion x4](https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler). Inference runs on your machine. The default checks free VRAM at startup. It selects full CUDA at 10 GiB free, model offload at 6–10 GiB and sequential offload below 6 GiB. These are tuning heuristics. If CUDA runs out of memory, close other GPU applications and retry with `--mode model`, then `--mode sequential` for the slowest, lowest-memory option. The older `--offload` flag still selects model offload. The script reduces the input to 128 × 128 for the [4× pipeline](https://huggingface.co/docs/diffusers/api/pipelines/stable_diffusion/upscale). It renders two seeds into `outputs/diffusion`, each with a contact sheet, generated candidate and blended output. The edge-guided blend strengthens contours present in the source and uses smoothed diffusion detail only where it reinforces those contours. Files ending in `-clean-comparison.png` show the input, blend and raw diffusion result. To reuse saved generated PNGs without rerunning diffusion, use the original input path, output folder and starting seed.
+
+```sh
+python restoration/diffusion.py "Eye reflection demo/Fused reflection.png" --reblend --seed 42
+```
+
+Try `--strength 0.3` for a lighter effect. It controls the blend only.
 
 Diffusion can invent objects, lettering and faces. Compare both seeds with the input and label any generated result in your demo. Agreement between seeds cannot establish what was actually present. Use the original photo for geometry and the generated version only for display.
 

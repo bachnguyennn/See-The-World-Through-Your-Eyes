@@ -2,16 +2,46 @@
 import argparse
 from pathlib import Path
 
+import cv2 as cv
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 
 def blend(source, candidate, strength):
-    # Preserve broad shapes and colours from the input, bound added fine detail.
-    def detail(image):
-        return np.asarray(image, np.float32) - np.asarray(image.filter(ImageFilter.GaussianBlur(4)), np.float32)
-    correction = np.clip(detail(candidate) - detail(source), -40, 40)
-    return Image.fromarray(np.clip(np.asarray(source, np.float32) + strength * correction, 0, 255).round().astype('uint8'))
+    """Boost existing contours and admit only aligned, band-limited AI detail."""
+    if source.size != candidate.size:
+        raise ValueError("Use a generated PNG matching the input dimensions")
+    rgb = np.asarray(source, np.float32)
+    def luminance(image):
+        return cv.cvtColor(np.asarray(image, np.float32), cv.COLOR_RGB2GRAY)
+
+    def smooth(y, sigma):
+        return cv.GaussianBlur(y, (0, 0), sigma)
+
+    y = luminance(source)
+    # Broad edges in the input control both the location and sign of the change.
+    base = smooth(y, 1.5)
+    contour = base - smooth(base, 6)
+    mask = np.clip((np.abs(contour) - 1.0) / 5.0, 0, 1)
+    generated = smooth(luminance(candidate), 1.5)
+    extra = generated - smooth(generated, 6) - contour
+    # Reject contrast reversals and cap the contribution from invented texture.
+    aligned = np.sign(contour) * np.clip(np.sign(contour) * extra, 0, 8)
+    correction = mask * np.clip(1.35 * contour + aligned, -32, 32)
+    return Image.fromarray(np.clip(rgb + strength * correction[..., None], 0, 255).round().astype('uint8'))
+
+
+def save_comparison(source, candidate, strength, prefix, seed):
+    mixed = blend(source, candidate, strength)
+    board = Image.new('RGB', (1536, 548), '#f7f7ef')
+    draw = ImageDraw.Draw(board)
+    for i, (title, image) in enumerate([('Input', source), ('Edge-guided blend', mixed),
+                                        (f'Diffusion estimate, seed {seed}', candidate)]):
+        draw.text((i*512+12, 10), title, fill='#20392f')
+        board.paste(image, (i*512, 36))
+    mixed.save(f'{prefix}-clean-blend.png')
+    board.save(f'{prefix}-clean-comparison.png')
+    print(f'{prefix}-clean-comparison.png')
 
 
 def choose_mode(free_gib, requested):
@@ -27,6 +57,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path, help='Square flat PNG from the viewer')
     parser.add_argument('--out', type=Path, default=Path('outputs/diffusion'))
+    parser.add_argument('--reblend', action='store_true',
+                        help='Reuse existing generated PNGs without loading the GPU model')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--steps', type=int, default=35)
     parser.add_argument('--strength', type=float, default=.55)
@@ -44,6 +76,18 @@ def main():
     if source.getchannel('A').getextrema()[0] != 255:
         parser.error('Transparent region detected. Recenter the reflection or decrease the field of view.')
     source = source.convert('RGB').resize((512, 512), Image.Resampling.LANCZOS)
+    if args.reblend:
+        found = False
+        for seed in (args.seed, args.seed + 1):
+            prefix = args.out / f'{args.image.stem}-{seed}'
+            path = Path(f'{prefix}-generated.png')
+            if path.is_file():
+                with Image.open(path) as candidate:
+                    save_comparison(source, candidate.convert('RGB'), args.strength, prefix, seed)
+                found = True
+        if not found:
+            parser.error('No generated PNGs found. Check --out, --seed and input filename.')
+        return
     import torch
     if not torch.cuda.is_available():
         parser.error('Run this optional pipeline on a CUDA GPU with CUDA-enabled PyTorch')
@@ -69,18 +113,9 @@ def main():
             print(f'Skipping filtered candidate {seed}')
             continue
         candidate = result.images[0].convert('RGB')
-        mixed = blend(source, candidate, args.strength)
         prefix = args.out / f'{args.image.stem}-{seed}'
         candidate.save(f'{prefix}-generated.png')
-        mixed.save(f'{prefix}-ai-blend.png')
-        board = Image.new('RGB', (1536, 548), '#f7f7ef')
-        draw = ImageDraw.Draw(board)
-        for i, (title, image) in enumerate([('Input', source), ('AI detail blend', mixed),
-                                            (f'Diffusion estimate, seed {seed}', candidate)]):
-            draw.text((i*512+12, 10), title, fill='#20392f')
-            board.paste(image, (i*512, 36))
-        board.save(f'{prefix}-comparison.png')
-        print(f'{prefix}-comparison.png')
+        save_comparison(source, candidate, args.strength, prefix, seed)
         print(f'Peak PyTorch allocation {torch.cuda.max_memory_allocated()/2**30:.2f} GiB')
 
 
